@@ -294,7 +294,7 @@ final class Keeper {
         }
     }
 
-    private static void alert(Context c, int id, String title, String text) {
+    static void alert(Context c, int id, String title, String text) {
         Intent open = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Notification n = new Notification.Builder(c, CH_ALERTS)
                 .setSmallIcon(Icon.createWithResource(c, R.drawable.ic_stat))

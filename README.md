@@ -122,7 +122,12 @@ Inside this app, the Gmail features are:
   comes back, the Keeper hides it again at once. When the Gmail web app is open and posts its own
   new-mail alert as well, the Keeper removes that duplicate, but only once a Gmail Go copy for that
   account is actually showing, and it leaves the web alert alone if no copy appears within 2.5
-  seconds. The Keeper shows at most 25 Gmail copies.
+  seconds. The Keeper shows at most 25 Gmail copies. When two emails arrive at almost the same
+  moment, hiding Gmail Go's group header can also hide the second email's notification before any
+  listener hears of it, so less than a second after each header is hidden, the Keeper looks among
+  the hidden notifications for a fresh email it never showed and shows it. If Android would not show
+  the Keeper's copy at all, because the Keeper's notifications or that category are switched off,
+  Gmail Go's own notification stays in place instead of being hidden.
 * **Read detection** (`GoCounts.java`, `ReadSense.java` and `GmailMirror.probe()`). When I read an
   email on another device, its copy clears by itself. Gmail Go does not announce reads, so the Keeper
   combines two signals. Gmail Go's public content provider, the one launchers use for badge numbers,
@@ -131,13 +136,39 @@ Inside this app, the Gmail features are:
   second. Android brings back the ones Gmail Go still considers unread, and the Keeper hides them
   again before they can be seen, while a notification that Gmail Go cancelled because its email was
   read is dropped and never comes back. Whatever did not come back was read, and that copy is
-  cleared. The read check only ever hides Gmail Go's test notifications again, so it can never turn
-  one into a notification you see. The check runs every 2.5 seconds inside a window after a new mail,
+  cleared. Whatever comes back is hidden again, except an email the Keeper never showed (for example
+  one that hiding a group header had swallowed), which it shows instead. The check runs every 2.5 seconds inside a window after a new mail,
   every 15 seconds after it, and not at all when no Gmail copy is waiting; the length of that window
   is learned from how
   long after arrival my mails usually get read. In my tests, reading one of two unread emails on a
   tablet cleared exactly that one copy, between 20 seconds and a few minutes after the read,
   depending on when Gmail Go synced.
+* **Push renewal** (`PushRenewal.java`). Gmail Go only notifies quickly while Google sends it a
+  push for each new email, and every account has to be signed up for those pushes. Gmail Go is meant
+  to renew that sign-up each time its window opens, but on GooglebookOS the renewal never runs:
+  before renewing, Gmail Go tries to clean up an old system component
+  (`content://subscribedfeeds/feeds`) that GooglebookOS does not have, the cleanup fails, and the
+  renewal is skipped for every account (Gmail Go logs "Failed to update Chime registration status").
+  In December 2026 one of my accounts lost its sign-up this way, and for days its mail only arrived
+  with Gmail Go's slow scheduled check, hours late and in batches. Gmail Go does renew the sign-up
+  of every account when Android tells it that one of its notification categories was switched off
+  or on, so the Keeper sends exactly that signal: it switches Gmail Go's Attachments category (the
+  download progress notice) off for about a second and then back to exactly how it was. It never
+  touches the mail categories, and the settings guard ignores that second. The Keeper does this once
+  a day, when it starts, after a Gmail email arrives more than 10 minutes late, and after any update
+  of GooglebookOS, Google Play services or Gmail Go. It needs the companion link. I found the cause
+  in Gmail Go's own code and confirmed on my Googlebook that Gmail Go receives the signal and that
+  the category comes back exactly as it was.
+* **Health watch** (`HealthWatch.java`). Alerts instead of silence. "Gmail notifications are
+  arriving late" appears when three new emails within a day arrive more than 10 minutes late
+  although the Googlebook's screen was on the whole time, which means the pushes are not arriving
+  even after a renewal. Mail that is late because the laptop slept is not counted, and an email that
+  arrives on time clears the alert. "Gmail notifications may stop: the push renewal failed" appears
+  when the renewal cannot run or cannot switch the category back on. "Gmail notifications need
+  attention" appears when the companion link is lost, or when the Gmail helper is off and cannot
+  turn itself back on. The checks run when the Keeper starts, every 6 hours, and right after an
+  update of GooglebookOS, Google Play services or Gmail Go, and every alert clears itself once the
+  problem is gone.
 * **Gmail helper** (`WebGmailHelper.java`). An accessibility service, off by default, that carries
   out a tap, Reply or Delete in the Gmail web app window. It finds the email by its subject and
   arrival time, and it only touches the Gmail web app at a spot that no other window covers. When
@@ -168,11 +199,14 @@ Inside this app, the Gmail features are:
   "Gmail notifications stopped working" alert if Gmail Go is installed but cannot post
   notifications and no full Gmail app receives push messages either. If Gmail Go is not installed,
   the Gmail setup is not in use, and the Keeper does not post this alert. A package receiver notices right away when Gmail or Gmail Go is installed, updated,
-  changed or removed.
+  changed or removed, and when Gmail Go or Google Play services is updated it also renews the push
+  sign-up and runs the health checks.
 * **Test trigger** (`DebugReceiver.java`). A receiver that only adb can call, for testing the Gmail
   helper. Its usage is described at the top of the file. It also has adb-only probes for the read
   detection: logging Gmail Go's unread counts, listing the hidden Gmail Go notifications, and running
-  the one-second probe by hand.
+  the one-second probe by hand. It can also run the push renewal on demand (`--ez renewpush true`)
+  and run the real health checks on made-up input (`--es healthtest late`, `update` or
+  `renewalfail`); the test alerts clear themselves after 15 seconds.
 
 The mirror and its buttons only work when Gmail Go is installed and allowed to post notifications,
 the settings guard only works with the companion link, and the Gmail helper only works if you turn it
@@ -557,6 +591,9 @@ access again and keeps the guard job scheduled.
   format. If copies stop appearing for real sites, check the log as described above.
 * **Gmail and Gmail Go updates** matter only for the Gmail setup. The Keeper notices them right away
   and alerts you if Gmail Go can no longer notify. See the Gmail project for what to do.
+* **After an update of GooglebookOS, Google Play services or Gmail Go**, the Keeper renews Gmail
+  Go's push sign-up right away and runs its health checks. You only hear about it if something
+  fails.
 
 ## Uninstalling
 
@@ -599,8 +636,33 @@ the Play Store updated it to a newer build. Follow the Gmail setup guide to put 
 you do not use the Gmail setup, uninstall Gmail Go and the alert will not come back.
 
 **A new email never produced a notification.**
-Gmail Go posts no notification for mail that arrives while its own inbox window is open on the
-screen. Close the Gmail Go window. The Keeper only needs Gmail Go installed, not open.
+Gmail Go posts no notification for an account while its window shows that account. I found this in
+Gmail Go's code: while any folder of an account is on screen, Gmail Go skips that account
+completely. Minimize or close the Gmail Go window. The Keeper only needs Gmail Go installed, not open.
+
+**Gmail notifications arrive hours late or in batches.**
+Gmail Go is not getting Google's pushes for that account, so its mail only arrives with Gmail Go's
+slow scheduled check. The push renewal normally prevents this. You can run it by hand and then look
+for "push renewal: done" in the log:
+
+```bash
+adb shell am broadcast --user <USER_ID> -n local.notifkeeper/.DebugReceiver --ez renewpush true
+```
+
+Switching that account's notifications off and back on in Gmail Go's settings does the same,
+because it sends Gmail Go the same signal. If the log says the Keeper is not a companion app, create
+the companion link again as in [step 9](#9-optional-gmail-setup-only-create-the-companion-link).
+
+**An alert about the push renewal, late Gmail notifications or Gmail needing attention appeared.**
+These come from the health watch described in
+[The Gmail features](#the-gmail-features-set-up-separately). "The push renewal failed" names the
+reason; most often the companion link is gone, so create it again as in
+[step 9](#9-optional-gmail-setup-only-create-the-companion-link). "Arriving late" means the pushes
+are not arriving even after a renewal; run the renewal by hand as described above and check the
+Gmail project's troubleshooting. "Need attention" says what is wrong: the companion link, or the
+Gmail helper, which you can bring back with the permission from
+[step 10](#10-optional-gmail-setup-only-let-the-gmail-helper-stay-on-after-updates). Each alert
+clears itself once the problem is gone.
 
 **A Gmail copy did not clear after I read the email on another device.**
 Gmail Go has to sync the read first, which can take a few minutes. Then look at the log: a line
@@ -660,7 +722,8 @@ colons.
   the listener, and the guard job runs every 6 hours with only quick package and settings lookups.
   The only repeated work is the Gmail read check: while a Gmail copy is waiting to be read, the Keeper
   reads Gmail Go's unread counts every 2.5 seconds inside the learned window after a new mail and
-  every 15 seconds after it, and it stops completely when no copy is waiting.
+  every 15 seconds after it, and it stops completely when no copy is waiting. Once a day, and after
+  updates, the push renewal switches one Gmail Go category off for about a second.
 * **Gmail Go's unread counts.** With the Gmail features, the Keeper reads Gmail Go's public content
   provider, the same one launchers use for badge numbers. It returns one row per label with the
   number of unread conversations, never subjects, senders or message text. Reading it needs Gmail's
@@ -678,7 +741,10 @@ colons.
   categories of Gmail and Gmail Go. Those saved categories include their names and identifiers, and
   Gmail Go's identifiers contain your account addresses. The read detection stores a short list of
   numbers: how long after arrival the last few emails were read. It stores no notification titles or
-  texts in its files. The app sets `allowBackup` to false, so Android backup does not copy its data.
+  texts in its files. The push renewal and the health watch add the time and reason of the last
+  renewal, the email time of the newest Gmail email per account (stored under the account address), a
+  count of late emails, the GooglebookOS build and app versions it last saw, and which alerts it
+  showed. The app sets `allowBackup` to false, so Android backup does not copy its data.
 * **The Home Depot feature** reads the sender address, display name, subject and account of mail
   notifications so that it can recognize Home Depot's order and sign-in emails, and it acts only on the ones that
   match. In its private storage it keeps only a count of the cards it has shown, the time of the last
@@ -691,12 +757,13 @@ colons.
   under the tag `GmailGhostCmd`, because that is how the ghost service receives the command,
   and each new email pop-up writes the account address under the same tag. The read detection logs
   the account address, the names of the labels whose counts changed and the identifier of the copy it
-  cleared, never a subject or sender. On Android, ordinary apps
+  cleared, never a subject or sender. The push renewal and the health watch log the account address
+  and how many minutes late an email arrived, never a subject or sender. On Android, ordinary apps
   cannot read other apps' log messages. The system, adb, and apps that you give log access through
   adb can.
 * **The companion link** gives the Keeper the right to read and change any app's notification
-  categories. The code uses it only for Gmail and Gmail Go (`SettingsGuard.PKGS`). Create it only if
-  you use the Gmail setup.
+  categories. The code uses it only for Gmail and Gmail Go (`SettingsGuard.PKGS` and the push
+  renewal). Create it only if you use the Gmail setup.
 * **The Gmail helper** is an accessibility service and is off unless you turn it on. Its configuration
   limits it to events from Chrome and Gmail, it only touches the Gmail web app at a spot that no other
   window covers, and it stores nothing. Leave it off if you do not use the
@@ -727,8 +794,14 @@ colons.
   for Gmail and Gmail Go. See the next section.
 * **Read detection waits for Gmail Go.** A copy clears only after Gmail Go has synced the read, which
   in my tests took between 20 seconds and a few minutes.
-* **Gmail Go does not notify while its own inbox window is open**, so no copy appears for mail that
-  arrives then. Keep Gmail Go installed but closed.
+* **Gmail Go does not notify for an account while its window shows that account**, so no copy
+  appears for mail that arrives then. Keep Gmail Go installed but minimized or closed.
+* **Google decides when a push is sent.** Gmail Go's pushes are sent at normal priority, and in my
+  tests Google sometimes held one back for one to three minutes. The Keeper shows an email about a
+  second after its push arrives, but it cannot make Google send the push sooner.
+* **The push renewal relies on how Gmail Go reacts to a category change.** If a future Gmail Go or
+  GooglebookOS changes that, the renewal could stop helping without any error. The late-mail alert
+  is there to catch exactly that case.
 * **Hidden Gmail Go notifications are snoozed 12 hours at a time.** When a snooze ends, Android
   re-posts the notification and the Keeper hides it again at once. I have not seen it flicker, but
   the re-post does happen. Uninstalling the Keeper lets any hidden ones reappear when their snooze ends.
@@ -751,8 +824,9 @@ My goal for Notification Keeper is to preserve notifications in the GooglebookOS
 for every Chrome web app. The generic keeping already does that for any web app whose alerts are
 withdrawn by the web app itself. Everything beyond that is written for Gmail, and bringing it to other
 web apps means editing the package names written into the code and writing matching logic for each
-app. This section tells you where that code is and what you would need to write. Line numbers refer to
-version 1.2.
+app. This section tells you where that code is and what you would need to write. I last checked
+every line number against the code on December 14, 2026. If the code has moved since, the name of
+the method or constant beside each number is the reliable guide; search the file for it.
 
 ### What already works for every web app
 
@@ -762,7 +836,7 @@ The whole keeping path is generic and needs no changes for a new web app:
   (line 46) or from a `Web:` group.
 * `Keeper.shouldKeep()` (line 90) accepts only removals with reason 8 or 9.
 * `Keeper.keep()` (line 114) builds the copy, and `OpenActivity` opens the source when it is tapped.
-* `KeeperListener.onNotificationRemoved()` (`KeeperListener.java`, line 148) calls both for every
+* `KeeperListener.onNotificationRemoved()` (`KeeperListener.java`, line 184) calls both for every
   removed notification, from any package.
 
 ### Where the Gmail-specific code lives
@@ -770,10 +844,11 @@ The whole keeping path is generic and needs no changes for a new web app:
 | File | Gmail-specific code |
 | --- | --- |
 | `Keeper.java` | The package names `GMAIL` and `GMAIL_GO` (lines 38 and 39). Two Gmail exclusions in `shouldKeep()` (lines 107 and 109). `gmailState()` (line 235) and the Gmail half of `runGuard()` (line 267). `MAX_KEPT` (line 43) shares the 50-notification budget with the Gmail copies. |
-| `KeeperListener.java` | `onNotificationPosted()` (line 128) sends Gmail Go's notifications to `GmailMirror.onPosted()` and the Gmail web app's to `GmailMirror.onWebGmailPosted()`. The package receiver (line 52) only reacts to Gmail and Gmail Go. `onNotificationChannelModified()` (line 100) passes Gmail Go's category changes to `GhostReceiver`. |
-| `GmailMirror.java` | All of the mirroring. Gmail Go's channel prefix `MAIL_CHANNEL` and account group prefix `ACCOUNT_GROUP` (lines 69 and 70), the Gmail web app's new-mail tag `WEB_MAIL_TAG` (line 73), the engine check `engine()` (line 311), the hiding `hideGo()` (line 107) and the read probe `probe()` (line 124), the copy builder `mirror()` (line 466), the duplicate removal `onWebGmailPosted()` (line 849), `openWebGmail()` (line 971), `inboxUrl()` (line 1005), `accountOf()` (line 1030) and `MAX_MIRRORED` (line 57). |
+| `KeeperListener.java` | `onNotificationPosted()` (line 158) sends Gmail Go's notifications to `GmailMirror.onPosted()` and the Gmail web app's to `GmailMirror.onWebGmailPosted()`. The package receiver (line 74) only reacts to Gmail, Gmail Go and Google Play services. `onNotificationChannelModified()` (line 130) passes Gmail Go's category changes to `GhostReceiver`. |
+| `GmailMirror.java` | All of the mirroring. Gmail Go's channel prefix `MAIL_CHANNEL` and account group prefix `ACCOUNT_GROUP` (lines 69 and 70), the Gmail web app's new-mail tag `WEB_MAIL_TAG` (line 73), the engine check `engine()` (line 388), the hiding `hideGo()` (line 107) and the read probe `probe()` (line 201), the copy builder `mirror()` (line 552), the duplicate removal `onWebGmailPosted()` (line 976), `openWebGmail()` (line 1098), `inboxUrl()` (line 1132), `accountOf()` (line 1157) and `MAX_MIRRORED` (line 57). |
+| `PushRenewal.java`, `HealthWatch.java` | The push renewal for Gmail Go: the category it switches, `PREFERRED_CHANNEL` (line 43), and `renew()` (line 123). The health watch: `onMailShown()` (line 85), the late-mail check, and `guardPass()` (line 141), the checks after updates. Both are written for Gmail Go only. |
 | `GoCounts.java`, `ReadSense.java` | The read detection: Gmail Go's provider authority and label names, the count snapshots, and the timing of the checks. |
-| `SettingsGuard.java` | The guarded packages `PKGS` (line 43), their file names in `file()` (line 54) and display names in `label()` (line 58), my "pop on screen" rule in `newCategoryRule()` (line 266), the Gmail Go silencing in `silenceOriginals()` (line 209), and `summary()` (line 364), which reads only Gmail's file. |
+| `SettingsGuard.java` | The guarded packages `PKGS` (line 43), their file names in `file()` (line 54) and display names in `label()` (line 58), my "pop on screen" rule in `newCategoryRule()` (line 269), the Gmail Go silencing in `silenceOriginals()` (line 209), and `summary()` (line 367), which reads only Gmail's file. |
 | `WebGmailHelper.java` and `res/xml/web_gmail_helper.xml` | The accessibility helper. It reads Gmail's web page structure, and the XML limits it to the packages `com.android.chrome` and `com.google.android.gm`. |
 | `GhostReceiver.java`, `ActionReceiver.java`, `DebugReceiver.java` | Mark as read, Gmail Go's background buttons, and the adb test trigger. |
 | `OpenActivity.java` | `isBrowser()` (line 83) decides whether a source is Chrome. The Gmail branches use the `url` and `kind` extras. |
@@ -835,6 +910,8 @@ welcome.
 | `src/local/notifkeeper/WebGmailHelper.java` | Gmail: the optional accessibility helper |
 | `src/local/notifkeeper/GhostReceiver.java` | Gmail: the Mark as read command for the ghost service |
 | `src/local/notifkeeper/ActionReceiver.java` | Gmail: runs Gmail Go's own background buttons |
+| `src/local/notifkeeper/PushRenewal.java` | Gmail: renews Gmail Go's sign-up for Google's pushes with a one-second category switch |
+| `src/local/notifkeeper/HealthWatch.java` | Gmail: the late-mail, renewal and self-check alerts, and the checks after updates |
 | `src/local/notifkeeper/SettingsGuard.java` | Gmail: saves and restores Gmail's and Gmail Go's notification categories |
 | `src/local/notifkeeper/DebugReceiver.java` | Gmail and Home Depot: test triggers that only adb can call |
 | `src/local/notifkeeper/HomeDepotBridge.java` | Home Depot: shows Home Depot order update and sign-in emails from any email app as Home Depot notifications |

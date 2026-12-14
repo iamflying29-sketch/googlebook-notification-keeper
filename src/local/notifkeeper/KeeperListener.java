@@ -27,6 +27,13 @@ public class KeeperListener extends NotificationListenerService {
         Keeper.runGuard(this);
         AccessibilityGuard.watch(this);
         GuardJob.schedule(this);
+        // Before the settings guard's pass: a push renewal cut off by a restart may have left one Gmail
+        // Go category switched off, and the guard would otherwise take that for your own choice.
+        try {
+            PushRenewal.recover(this);
+        } catch (RuntimeException e) {
+            Log.w(Keeper.TAG, "push renewal: recovery failed", e);
+        }
         SettingsGuard.sync(this);
         // A fresh service instance: drop watchers and ticks tied to any previous instance so they
         // re-register against this one. Otherwise read detection goes dead after the first reconnect.
@@ -47,6 +54,21 @@ public class KeeperListener extends NotificationListenerService {
         } catch (RuntimeException e) {
             Log.w(Keeper.TAG, "gmail mirror: catching up failed", e);
         }
+        // Health: watch the screen (to tell late mail from a sleeping laptop), and check everything the
+        // Gmail notifications depend on; after an update this also renews the push sign-up at once.
+        try {
+            HealthWatch.watchScreen(this);
+            HealthWatch.guardPass(this, this);
+        } catch (RuntimeException e) {
+            Log.w(Keeper.TAG, "health: failed on connect", e);
+        }
+        // Gmail Go cannot renew its push sign-up by itself on this Android, so the Keeper does it
+        // (unless it did within the last hour). See PushRenewal.
+        try {
+            PushRenewal.onConnected(this);
+        } catch (RuntimeException e) {
+            Log.w(Keeper.TAG, "push renewal: failed on connect", e);
+        }
         if (packageReceiver == null) {
             // Notices the Play Store swapping Gmail back to the web version right away.
             packageReceiver = new BroadcastReceiver() {
@@ -55,6 +77,14 @@ public class KeeperListener extends NotificationListenerService {
                     String pkg = i.getData() == null ? null : i.getData().getSchemeSpecificPart();
                     if (Keeper.GMAIL.equals(pkg) || Keeper.GMAIL_GO.equals(pkg)) {
                         Keeper.runGuard(c);
+                    }
+                    // Gmail Go or Google Play services updated: renew the push sign-up and check.
+                    if (Keeper.GMAIL_GO.equals(pkg) || "com.google.android.gms".equals(pkg)) {
+                        try {
+                            HealthWatch.guardPass(c, KeeperListener.current);
+                        } catch (RuntimeException e) {
+                            Log.w(Keeper.TAG, "health: failed after a package change", e);
+                        }
                     }
                 }
             };
@@ -131,7 +161,13 @@ public class KeeperListener extends NotificationListenerService {
             // normal email notification. This only adds a card: it never hides or changes the email,
             // and it works whether the email came through Gmail Go or another email app such as
             // Outlook. The Gmail handling below still runs exactly as before for every notification.
-            HomeDepotBridge.onPosted(this, sbn);
+            // Its own try: a failure in the Home Depot check must never stop the Gmail mail below
+            // from being shown.
+            try {
+                HomeDepotBridge.onPosted(this, sbn);
+            } catch (RuntimeException e) {
+                Log.w(Keeper.TAG, "home depot: could not check a posted notification", e);
+            }
             String pkg = sbn.getPackageName();
             if (Keeper.GMAIL_GO.equals(pkg)) {
                 GmailMirror.onPosted(this, sbn, rankingMap, true);

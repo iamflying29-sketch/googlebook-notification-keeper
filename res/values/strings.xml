@@ -61,6 +61,14 @@
     <string name="alert_gmail_text">Gmail notifications won\'t arrive while Gmail is closed, and they\'ll vanish after a few seconds. Turn off auto-update for Gmail in the Play Store and ask Claude to reinstall the full Gmail app (a copy is in Documents → Notification Keeper).</string>
     <string name="alert_access_title">Notification Keeper is switched off</string>
     <string name="alert_access_text">It lost its notification access, so web notifications won\'t be kept. Tap to open it and turn access back on.</string>
+    <string name="alert_renewal_title">Gmail notifications may stop: the push renewal failed</string>
+    <string name="alert_renewal_text">The Keeper could not renew Gmail Go\'s sign-up for Google\'s new-mail pushes (%1$s). Without it, Gmail notifications can stop arriving. Ask Claude to look at the Notification Keeper.</string>
+    <string name="alert_late_title">Gmail notifications are arriving late</string>
+    <string name="alert_late_text">%1$d new emails arrived more than 10 minutes late while this Googlebook was awake, even though the Keeper renewed Gmail Go\'s sign-up for Google\'s pushes. Gmail Go is probably not getting the pushes. Ask Claude to look at the Notification Keeper.</string>
+    <string name="alert_check_title">Gmail notifications need attention</string>
+    <string name="alert_check_text">%1$s Ask Claude to look at the Notification Keeper.</string>
+    <string name="problem_companion">The Keeper lost its companion link, so it cannot renew Gmail Go\'s push sign-up or keep Gmail Go\'s own notifications hidden.</string>
+    <string name="problem_helper">The Keeper\'s Gmail helper is switched off and could not turn itself back on, so tapping a notification, Reply and Delete will not work.</string>
 
     <string name="hd_brand">The Home Depot</string>
     <string name="channel_homedepot">Home Depot orders</string>

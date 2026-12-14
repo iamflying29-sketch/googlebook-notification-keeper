@@ -105,12 +105,89 @@ final class GmailMirror {
      * it. Cancelling instead would fire Gmail Go's dismiss intent and lose the read signal for good.
      */
     private static void hideGo(NotificationListenerService s, StatusBarNotification sbn) {
+        boolean header = (sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0;
         try {
             s.snoozeNotification(sbn.getKey(), HIDE_MS);
-            Log.i(Keeper.TAG, "gmail mirror: hid Gmail Go's notification " + sbn.getId()
-                    + ((sbn.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0 ? " (header)" : ""));
+            Log.i(Keeper.TAG, "gmail mirror: hid Gmail Go's notification " + sbn.getId() + (header ? " (header)" : ""));
         } catch (RuntimeException e) {
             Log.w(Keeper.TAG, "gmail mirror: could not hide Gmail Go's notification", e);
+        }
+        if (header) rescueAfterHeaderHide(s);
+    }
+
+    /** How long after hiding a header we look for a mail the hide swallowed, and how fresh that mail is. */
+    private static final long RESCUE_DELAY_MS = 700;
+    private static final long RESCUE_WINDOW_MS = 20 * 1000L;
+    private static boolean rescuePending;
+
+    /**
+     * Hiding Gmail Go's group header (a snooze) also snoozes every mail of its group that Gmail Go has
+     * already handed to Android but Android has not posted yet: with a notification assistant active,
+     * Android holds each new notification for about 200 ms before posting it. Such a mail is never
+     * posted, so no listener ever hears of it, and it would stay hidden for 12 hours. Shortly after each
+     * header hide, look among Gmail Go's snoozed notifications for a mail that arrived in the last few
+     * seconds and was never shown, and show it.
+     *
+     * The same look also catches the second silent case: Gmail Go re-posts every unread mail with each
+     * new mail, and a re-post onto a key that is still hidden is absorbed by Android without telling any
+     * listener. If the Keeper has no copy of that mail and never showed it (for example after the Keeper
+     * was reinstalled, which removes its notifications), it is shown again. Mails you dismissed never
+     * come back, because the dismissed list is checked first.
+     */
+    private static void rescueAfterHeaderHide(NotificationListenerService s) {
+        synchronized (LOCK) {
+            if (rescuePending) return; // one look covers every header hidden in the meantime
+            rescuePending = true;
+        }
+        main.postDelayed(() -> {
+            synchronized (LOCK) {
+                rescuePending = false;
+            }
+            NotificationListenerService cur = KeeperListener.current;
+            rescueSwallowed(cur != null ? cur : s);
+        }, RESCUE_DELAY_MS);
+    }
+
+    private static void rescueSwallowed(NotificationListenerService s) {
+        StatusBarNotification[] snoozed;
+        try {
+            snoozed = s.getSnoozedNotifications();
+        } catch (RuntimeException e) {
+            Log.w(Keeper.TAG, "gmail mirror: could not look for a swallowed mail", e);
+            return;
+        }
+        if (snoozed == null) return;
+        long now = System.currentTimeMillis();
+        for (StatusBarNotification x : snoozed) {
+            try {
+                if (!Keeper.GMAIL_GO.equals(x.getPackageName())) continue;
+                Notification n = x.getNotification();
+                if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+                if ((n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_FOREGROUND_SERVICE)) != 0) continue;
+                if (now - x.getPostTime() > RESCUE_WINDOW_MS) continue;
+                boolean probed;
+                synchronized (LOCK) {
+                    probed = probing.contains(x.getKey());
+                }
+                // A mail in a read check comes back by itself and is handled in onPosted.
+                if (probed || isDismissed(s, x.getKey()) || !neverShown(x)) continue;
+                // Either hiding the header swallowed it, or Gmail Go re-posted an unread mail whose key
+                // was still hidden while the Keeper had no copy of it (for example after a reinstall).
+                Log.i(Keeper.TAG, "gmail mirror: found a fresh Gmail Go mail that was hidden without ever being shown (key "
+                        + x.getKey() + "); showing it");
+                mirror(s, x, null, true);
+            } catch (RuntimeException e) {
+                Log.w(Keeper.TAG, "gmail mirror: showing a swallowed mail failed", e);
+            }
+        }
+    }
+
+    /** The Keeper has no copy of this Gmail Go mail, no record of it, and has not shown it before. */
+    private static boolean neverShown(StatusBarNotification sbn) {
+        String key = sbn.getKey();
+        String tag = CHILD_PREFIX + key;
+        synchronized (LOCK) {
+            return !tracked.containsKey(key) && !shown.containsKey(tag) && !live.contains(tag);
         }
     }
 
@@ -379,6 +456,15 @@ final class GmailMirror {
             beingProbed = probing.contains(sbn.getKey());
         }
         if (beingProbed) {
+            if (!header && neverShown(sbn)) {
+                // A mail the Keeper never showed (for example one that hiding Gmail Go's header had
+                // swallowed) was caught by this read check. It is new to you, so show it now instead of
+                // hiding it for another 12 hours.
+                Log.i(Keeper.TAG, "gmail mirror: a read check brought back a mail that was never shown (key "
+                        + sbn.getKey() + "); showing it");
+                mirror(s, sbn, ranking, mayAlert);
+                return;
+            }
             // A read probe re-posted this hidden notification to test it. It came back, so it is still
             // unread: hide it again. Never mirror it, because the probe is a check, not new mail.
             hideGo(s, sbn);
@@ -567,6 +653,13 @@ final class GmailMirror {
             Log.w(Keeper.TAG, "gmail mirror: could not post copy, leaving Gmail Go's own", e);
             return;
         }
+        // Android drops a post on a switched-off app, category or group without any error. Then our
+        // copy is not showing, so Gmail Go's own must stay as the fallback instead of being hidden.
+        if (!copyVisible(nm, channelId)) {
+            Log.w(Keeper.TAG, "gmail mirror: Android will not show the Keeper's copy (the Keeper's notifications, "
+                    + "category " + channelId + " or its group is switched off), so Gmail Go's own stays in place");
+            return;
+        }
         // Our copy is up, so hide Gmail Go's own right now, before the count query below. The sooner
         // it is snoozed the less chance of seeing it next to our copy, even for a split second. (If
         // the copy had failed to post we returned above, leaving Gmail Go's own in place as a fallback.)
@@ -594,6 +687,40 @@ final class GmailMirror {
         }
         Log.i(Keeper.TAG, "gmail mirror: showing Gmail Go notification" + (alert ? " (pop-up)" : " (quiet update)")
                 + " in " + channelId + (mail ? ", sender address " + (address != null ? "known" : "NOT given") : ""));
+        if (mail && alert) {
+            // Late-mail watch: alerts if new mail keeps arriving late while the laptop is awake.
+            try {
+                HealthWatch.onMailShown(s, account, when(orig, sbn));
+            } catch (RuntimeException e) {
+                Log.w(Keeper.TAG, "health: late-mail watch failed", e);
+            }
+            // A mail that shows up long after its email time means its push went missing (or the
+            // laptop was asleep): renew Gmail Go's push sign-up, at most every half hour (PushRenewal).
+            long late = System.currentTimeMillis() - when(orig, sbn);
+            if (late > PushRenewal.LATE_MAIL_MS) {
+                try {
+                    PushRenewal.onLateMail(s, account, late);
+                } catch (RuntimeException e) {
+                    Log.w(Keeper.TAG, "push renewal: failed after a late mail", e);
+                }
+            }
+        }
+    }
+
+    /** Would Android really show a copy posted on this category? (A blocked post fails silently.) */
+    private static boolean copyVisible(NotificationManager nm, String channelId) {
+        try {
+            if (!nm.areNotificationsEnabled()) return false;
+            NotificationChannel ch = nm.getNotificationChannel(channelId);
+            if (ch == null || ch.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
+            if (ch.getGroup() != null) {
+                NotificationChannelGroup g = nm.getNotificationChannelGroup(ch.getGroup());
+                if (g != null && g.isBlocked()) return false;
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return true; // cannot tell: behave as before
+        }
     }
 
     // ---- our copies ------------------------------------------------------------------------------

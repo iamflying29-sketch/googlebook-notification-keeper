@@ -27,6 +27,19 @@ public class GuardJob extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         Keeper.runGuard(this);
+        // Check what the Gmail notifications depend on (and renew at once after an update).
+        try {
+            HealthWatch.guardPass(this, KeeperListener.current);
+        } catch (RuntimeException e) {
+            android.util.Log.w(Keeper.TAG, "health: guard pass failed", e);
+        }
+        // Once a day, renew Gmail Go's push sign-up (it cannot do so by itself here; see PushRenewal).
+        // This only starts the one-second signal; it finishes on the listener's own thread.
+        try {
+            PushRenewal.daily(KeeperListener.current);
+        } catch (RuntimeException e) {
+            android.util.Log.w(Keeper.TAG, "push renewal: daily renewal failed", e);
+        }
         return false; // done synchronously (only quick package/settings lookups)
     }
 

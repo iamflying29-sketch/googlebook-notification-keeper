@@ -210,6 +210,9 @@ final class SettingsGuard {
             List<NotificationChannel> channels, JSONObject savedChannels) {
         boolean changed = false;
         for (NotificationChannel ch : channels) {
+            // The push renewal switches this category off for about a second on purpose: that is a
+            // signal to Gmail Go, not your choice, so it is neither saved nor corrected (PushRenewal).
+            if (PushRenewal.isPulsing(s, ch.getId())) continue;
             try {
                 JSONObject saved = savedChannels.optJSONObject(ch.getId());
                 int imp = ch.getImportance();
