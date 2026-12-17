@@ -68,6 +68,8 @@
     <string name="alert_check_title">Gmail notifications need attention</string>
     <string name="alert_check_text">%1$s Ask Claude to look at the Notification Keeper.</string>
     <string name="problem_companion">The Keeper lost its companion link, so it cannot renew Gmail Go\'s push sign-up or keep Gmail Go\'s own notifications hidden.</string>
+    <string name="alert_helper_title">Tapping Gmail notifications is failing</string>
+    <string name="alert_helper_text">The Gmail helper failed %1$d times in a row (last: %2$s). Google may have changed the web Gmail\'s page, or the web Gmail may be signed out of that account. Ask Claude to look at the Notification Keeper.</string>
     <string name="problem_counts">The Keeper may not read Gmail Go\'s unread counts, so it checks for email you read elsewhere only every few minutes instead of at once. Open Notification Keeper and tap Allow, or let the Gmail Ghost app grant it again.</string>
     <string name="problem_helper">The Keeper\'s Gmail helper is switched off and could not turn itself back on, so tapping a notification, Reply and Delete will not work.</string>
 

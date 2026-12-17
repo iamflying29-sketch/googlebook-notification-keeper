@@ -37,6 +37,9 @@ final class HealthWatch {
     static final int ID_RENEWAL = 3;
     static final int ID_LATE = 4;
     static final int ID_SELFCHECK = 5;
+    static final int ID_HELPER = 6;
+    private static final int HELPER_ALERT_FAILURES = 2;
+    private static final String P_HELPER_FAILS = "health_helper_failures";
 
     private static final long LATE_MS = PushRenewal.LATE_MAIL_MS;
     private static final long ON_TIME_MS = 2L * 60 * 1000;
@@ -129,6 +132,28 @@ final class HealthWatch {
 
     static void renewalOk(Context c) {
         clear(c, ID_RENEWAL);
+    }
+
+    // ---- the Gmail helper ------------------------------------------------------------------------------
+
+    /**
+     * The Gmail helper finished a tap, Reply or Delete. Two failures in a row mean something is wrong that
+     * will not pass by itself (most likely Google changed the web Gmail's page, or the web Gmail is signed
+     * out of the account), so say so; the next success clears it.
+     */
+    static void helperResult(Context c, boolean done, String what) {
+        SharedPreferences p = Keeper.prefs(c);
+        if (done) {
+            if (p.getInt(P_HELPER_FAILS, 0) > 0) p.edit().remove(P_HELPER_FAILS).apply();
+            clear(c, ID_HELPER);
+            return;
+        }
+        int fails = p.getInt(P_HELPER_FAILS, 0) + 1;
+        p.edit().putInt(P_HELPER_FAILS, fails).apply();
+        if (fails >= HELPER_ALERT_FAILURES) {
+            alert(c, ID_HELPER, c.getString(R.string.alert_helper_title),
+                    c.getString(R.string.alert_helper_text, fails, what), "helper");
+        }
     }
 
     // ---- 3. updates and the self-check ----------------------------------------------------------------
@@ -245,6 +270,16 @@ final class HealthWatch {
         }
         p.edit().putString(P_UPDATE_FP, fp.replaceAll("\\|go -?\\d+", "|go 0")).apply();
         guardPass(c, s);
+    }
+
+    /** Two made-up helper failures (the alert must show), then a success after 15 s (it must clear). */
+    static void testHelper(Context c, android.os.Handler h) {
+        helperResult(c, false, "TEST: test only, nothing is wrong");
+        helperResult(c, false, "TEST: test only, nothing is wrong");
+        h.postDelayed(() -> {
+            helperResult(c, true, "TEST: success");
+            Log.i(Keeper.TAG, "health test: helper alert shown and cleared");
+        }, 15_000);
     }
 
     /** Shows the renewal-failure alert, then clears it as a successful renewal would. */

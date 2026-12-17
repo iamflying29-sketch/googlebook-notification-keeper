@@ -17,7 +17,7 @@ import android.util.Log;
  *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --ez renewpush true (renews Gmail Go's push
  *       sign-up now, see PushRenewal)
  *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --ez healthcheck true (runs the self-check now)
- *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --es healthtest late|update|renewalfail
+ *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --es healthtest late|update|renewalfail|helper
  *       (runs the real HealthWatch checks on made-up input; each alert clears itself after 15 s)
  */
 public class DebugReceiver extends BroadcastReceiver {
@@ -34,7 +34,8 @@ public class DebugReceiver extends BroadcastReceiver {
             if ("late".equals(what)) HealthWatch.testLate(c.getApplicationContext(), h);
             else if ("update".equals(what)) HealthWatch.testUpdate(c.getApplicationContext(), KeeperListener.current);
             else if ("renewalfail".equals(what)) HealthWatch.testRenewalAlert(c.getApplicationContext(), h);
-            else Log.i(Keeper.TAG, "healthtest: late, update or renewalfail");
+            else if ("helper".equals(what)) HealthWatch.testHelper(c.getApplicationContext(), h);
+            else Log.i(Keeper.TAG, "healthtest: late, update, renewalfail or helper");
             return;
         }
         if (i.getBooleanExtra("renewpush", false)) {

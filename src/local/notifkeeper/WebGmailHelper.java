@@ -537,6 +537,12 @@ public class WebGmailHelper extends AccessibilityService {
         } else {
             Log.w(Keeper.TAG, "gmail helper: " + j.kind + ": " + what + " - notification left in place");
         }
+        // Two failures in a row (for example after Google changed the web Gmail's page) raise an alert.
+        try {
+            HealthWatch.helperResult(this, done, j.kind + ": " + what);
+        } catch (RuntimeException e) {
+            Log.w(Keeper.TAG, "health: helper result not recorded", e);
+        }
     }
 
     private static String menuLabel(Kind k) {

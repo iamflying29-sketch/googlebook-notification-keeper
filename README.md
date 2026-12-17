@@ -170,7 +170,9 @@ Inside this app, the Gmail features are:
   arrives on time clears the alert. "Gmail notifications may stop: the push renewal failed" appears
   when the renewal cannot run or cannot switch the category back on. "Gmail notifications need
   attention" appears when the companion link is lost, when the Gmail helper is off and cannot
-  turn itself back on, or when the Keeper may not read Gmail Go's unread counts. The checks run when the Keeper starts, every 6 hours, and right after an
+  turn itself back on, or when the Keeper may not read Gmail Go's unread counts. "Tapping Gmail
+  notifications is failing" appears when the Gmail helper fails twice in a row, with the reason, for
+  example after Google changed the web Gmail's page; the next success clears it. The checks run when the Keeper starts, every 6 hours, and right after an
   update of GooglebookOS, Google Play services or Gmail Go, and every alert clears itself once the
   problem is gone.
 * **Gmail helper** (`WebGmailHelper.java`). An accessibility service, off by default, that carries
@@ -211,8 +213,8 @@ Inside this app, the Gmail features are:
   the one-second probe by hand. It can also run the health self-check now (`--ez healthcheck true`,
   which the Gmail Ghost app sends after it granted the unread-count permission again), run the push
   renewal on demand (`--ez renewpush true`)
-  and run the real health checks on made-up input (`--es healthtest late`, `update` or
-  `renewalfail`); the test alerts clear themselves after 15 seconds.
+  and run the real health checks on made-up input (`--es healthtest late`, `update`, `renewalfail`
+  or `helper`); the test alerts clear themselves after 15 seconds.
 
 The mirror and its buttons only work when Gmail Go is installed and allowed to post notifications,
 the settings guard only works with the companion link, and the Gmail helper only works if you turn it
@@ -514,7 +516,9 @@ adb shell pm grant --user <USER_ID> local.notifkeeper com.google.android.gm.perm
 
 Android keeps the grant when the Keeper, Gmail or GooglebookOS is updated. If it is ever lost, for
 example when Gmail is reinstalled, the Gmail Ghost app from the Gmail project grants it again at its
-next check, within 15 minutes, and opening Notification Keeper shows Android's own "Allow" dialog. In
+next check, within 15 minutes, and opening Notification Keeper shows Android's own "Allow" dialog.
+The Gmail Ghost app gives back the Keeper's notification access, its permission to post
+notifications and the step 10 permission in the same way, should an update ever take them away. In
 the meantime the Keeper still clears notifications of email you read elsewhere, only more slowly (see
 the read detection in [The Gmail features](#the-gmail-features-set-up-separately)).
 
@@ -875,7 +879,7 @@ The whole keeping path is generic and needs no changes for a new web app:
 | `Keeper.java` | The package names `GMAIL` and `GMAIL_GO` (lines 38 and 39). Two Gmail exclusions in `shouldKeep()` (lines 107 and 109). `gmailState()` (line 235) and the Gmail half of `runGuard()` (line 267). `MAX_KEPT` (line 43) shares the 50-notification budget with the Gmail copies. |
 | `KeeperListener.java` | `onNotificationPosted()` (line 158) sends Gmail Go's notifications to `GmailMirror.onPosted()` and the Gmail web app's to `GmailMirror.onWebGmailPosted()`. The package receiver (line 74) only reacts to Gmail, Gmail Go and Google Play services. `onNotificationChannelModified()` (line 130) passes Gmail Go's category changes to `GhostReceiver`. |
 | `GmailMirror.java` | All of the mirroring. Gmail Go's channel prefix `MAIL_CHANNEL` and account group prefix `ACCOUNT_GROUP` (lines 69 and 70), the Gmail web app's new-mail tag `WEB_MAIL_TAG` (line 73), the engine check `engine()` (line 400), the hiding `hideGo()` (line 107) and the read probe `probe()` (line 201), the copy builder `mirror()` (line 564), the duplicate removal `onWebGmailPosted()` (line 988), `openWebGmail()` (line 1110), `inboxUrl()` (line 1144), `accountOf()` (line 1169) and `MAX_MIRRORED` (line 57). |
-| `PushRenewal.java`, `HealthWatch.java` | The push renewal for Gmail Go: the category it switches, `PREFERRED_CHANNEL` (line 43), and `renew()` (line 123). The health watch: `onMailShown()` (line 85), the late-mail check, and `guardPass()` (line 141), the checks after updates. Both are written for Gmail Go only. |
+| `PushRenewal.java`, `HealthWatch.java` | The push renewal for Gmail Go: the category it switches, `PREFERRED_CHANNEL` (line 43), and `renew()` (line 123). The health watch: `onMailShown()` (line 88), the late-mail check, and `guardPass()` (line 166), the checks after updates. Both are written for Gmail Go only. |
 | `GoCounts.java`, `ReadSense.java` | The read detection: Gmail Go's provider authority and label names, the count snapshots, and the timing of the checks. |
 | `SettingsGuard.java` | The guarded packages `PKGS` (line 43), their file names in `file()` (line 54) and display names in `label()` (line 58), my "pop on screen" rule in `newCategoryRule()` (line 269), the Gmail Go silencing in `silenceOriginals()` (line 209), and `summary()` (line 367), which reads only Gmail's file. |
 | `WebGmailHelper.java` and `res/xml/web_gmail_helper.xml` | The accessibility helper. It reads Gmail's web page structure, and the XML limits it to the packages `com.android.chrome` and `com.google.android.gm`. |
