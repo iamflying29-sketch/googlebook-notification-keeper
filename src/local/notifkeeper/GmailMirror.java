@@ -327,6 +327,18 @@ final class GmailMirror {
         }
     }
 
+    /**
+     * When the newest copy still waiting for a read arrived (0 if none). ReadSense uses it, because its
+     * own memory of the last new mail is lost when the Keeper restarts, and the copies are reloaded.
+     */
+    static long newestTrackedTime() {
+        long newest = 0;
+        synchronized (LOCK) {
+            for (Tracked t : tracked.values()) newest = Math.max(newest, t.postedAt);
+        }
+        return newest;
+    }
+
     /** Accounts that have copies waiting for a read. */
     static Set<String> watchedAccounts() {
         Set<String> out = new HashSet<>();

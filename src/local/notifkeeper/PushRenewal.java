@@ -22,12 +22,12 @@ import java.util.Map;
  * its window opens. On GooglebookOS that renewal never runs: before renewing, Gmail Go deletes its old
  * rows from content://subscribedfeeds/feeds, a provider this Android does not have, and the exception
  * aborts the renewal for every account (Gmail Go logs "Failed to update Chime registration status").
- * Without renewals an account's sign-up can lapse. On 2026-12-14 iamflying29 had received no push for
+ * Without renewals an account's sign-up can lapse. On 2026-12-14 one of my accounts had received no push for
  * days, so its mail only arrived with Gmail Go's slow scheduled sync, hours late and in batches.
  *
  * Gmail Go also renews the sign-up of every registered account, forced, when Android tells it that one
  * of its notification categories was switched off or on (NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED,
- * handled in Gmail Go's BlockStateChangedIntentHandler). Switching iamflying29's notifications off and
+ * handled in Gmail Go's BlockStateChangedIntentHandler). Switching that account's notifications off and
  * on brought its pushes back on 2026-12-14. This class sends exactly that signal: it switches one Gmail
  * Go category that never shows anything you would see (Attachments, the download progress notice) off
  * for about a second and then back to exactly its previous setting. The mail categories are never

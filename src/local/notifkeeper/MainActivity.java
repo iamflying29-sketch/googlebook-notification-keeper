@@ -111,8 +111,28 @@ public class MainActivity extends Activity {
 
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        } else if (GmailMirror.engineOk(this) && !GoCounts.allowed(this) && countsPermissionDefined()) {
+            // Gmail's unread-count permission (needed to clear a notification read elsewhere) is missing,
+            // for example after Gmail was reinstalled: Android's own dialog gives it back in one tap.
+            requestPermissions(new String[] {GoCounts.PERMISSION}, 2);
         }
         GuardJob.schedule(this);
+    }
+
+    /** True while Gmail or Gmail Go declares the unread-count permission, so it can be asked for at all. */
+    private boolean countsPermissionDefined() {
+        try {
+            getPackageManager().getPermissionInfo(GoCounts.PERMISSION, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 2) HealthWatch.selfCheck(this, KeeperListener.current); // clears the alert at once
     }
 
     @Override

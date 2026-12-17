@@ -27,6 +27,12 @@ import java.util.Map;
  *
  * The lookups are one small query of Gmail Go's provider per account; nothing is dumped and no system
  * service is ever left waiting on us (see the never-block rule).
+ *
+ * Without the counts (Gmail's unread-count permission missing, for example after Gmail was reinstalled
+ * or replaced, until it is granted again), the probe itself still tells read from unread; only its
+ * trigger is gone. The ticks then probe on a schedule instead: every minute inside the hot window and
+ * every 5 minutes after it, only while a copy is waiting. Slower than the counts, but reads are still
+ * caught, and the normal way takes over by itself as soon as the counts are allowed again.
  */
 final class ReadSense {
     private static final long FAST_MS = 2500;             // inside the hot window
@@ -36,10 +42,14 @@ final class ReadSense {
     private static final long MAX_HOT_MS = 3 * 60 * 60_000;
     private static final int HISTORY = 40;                // read latencies remembered
     private static final String PREF_HISTORY = "readsense_latencies";
+    private static final long BLIND_FAST_MS = 60_000;      // probe schedule without the counts: hot window
+    private static final long BLIND_SLOW_MS = 5 * 60_000;  // and after it
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static boolean scheduled;
     private static long lastNewMail;
+    private static long lastBlindProbe;
+    private static boolean blind;
 
     private ReadSense() {}
 
@@ -80,6 +90,15 @@ final class ReadSense {
         scheduled = false;
         if (!GmailMirror.watching()) return; // nothing waiting: sleep until the next mail
         List<Long> cleared = new ArrayList<>();
+        if (!GoCounts.allowed(s)) {
+            blindTick(s);
+            if (GmailMirror.watching()) schedule(s, nextDelay(s));
+            return;
+        }
+        if (blind) {
+            blind = false;
+            Log.i(Keeper.TAG, "read sense: Gmail Go's unread counts are allowed again; back to the normal read check");
+        }
         try {
             for (String account : GmailMirror.watchedAccounts()) {
                 Map<String, Integer> drops = GoCounts.dropped(s, account);
@@ -95,10 +114,34 @@ final class ReadSense {
         if (GmailMirror.watching()) schedule(s, nextDelay(s));
     }
 
+    /** No counts: probe every waiting account on the slower schedule described at the top. */
+    private static void blindTick(NotificationListenerService s) {
+        long now = System.currentTimeMillis();
+        long every = now - lastMail() < hotWindow(s) ? BLIND_FAST_MS : BLIND_SLOW_MS;
+        if (!blind) {
+            blind = true;
+            Log.w(Keeper.TAG, "read sense: not allowed to read Gmail Go's unread counts, so reads are checked on a "
+                    + "schedule (every " + BLIND_FAST_MS / 1000 + " s after new mail, every " + BLIND_SLOW_MS / 60000
+                    + " min later) until the permission is back");
+        }
+        if (now - lastBlindProbe < every) return;
+        lastBlindProbe = now;
+        try {
+            for (String account : GmailMirror.watchedAccounts()) GmailMirror.probe(s, account);
+        } catch (RuntimeException e) {
+            Log.w(Keeper.TAG, "read sense: scheduled check failed", e);
+        }
+    }
+
     /** Fast while a read is likely (the learned hot window after the last new mail), slow after. */
     private static long nextDelay(Context c) {
-        long since = System.currentTimeMillis() - lastNewMail;
+        long since = System.currentTimeMillis() - lastMail();
         return since < hotWindow(c) ? FAST_MS : SLOW_MS;
+    }
+
+    /** The last new mail: remembered here, or after a restart the newest copy still waiting for a read. */
+    private static long lastMail() {
+        return Math.max(lastNewMail, GmailMirror.newestTrackedTime());
     }
 
     /** How long after a mail arrives most of them get read: 1.5 times the 80th percentile so far. */

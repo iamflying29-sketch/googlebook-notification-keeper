@@ -20,7 +20,7 @@ import java.util.List;
 
 /**
  * Watches what Gmail notifications depend on, so that a break shows up as one clear alert instead of
- * mail silently not notifying (added 2026-12-14, after iamflying29 got no Gmail notification for days
+ * mail silently not notifying (added 2026-12-14, after one of my accounts got no Gmail notification for days
  * and nothing said so). Every alert goes away by itself once the problem is gone.
  *
  * 1. Late mail. A new Gmail Go mail posted more than 10 minutes after its email time, although this
@@ -171,6 +171,9 @@ final class HealthWatch {
             }
         }
         if (!helperOn(c)) problems.add(c.getString(R.string.problem_helper));
+        // Gmail's unread-count permission: without it, reads elsewhere are only caught by the slower
+        // scheduled check (ReadSense). The Gmail Ghost app grants it back by itself within 15 minutes.
+        if (GmailMirror.engineOk(c) && !GoCounts.allowed(c)) problems.add(c.getString(R.string.problem_counts));
         if (problems.isEmpty()) {
             clear(c, ID_SELFCHECK);
         } else {

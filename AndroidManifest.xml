@@ -10,12 +10,12 @@
          adb shell pm grant local.notifkeeper android.permission.WRITE_SECURE_SETTINGS -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <!-- Gmail Go's unread counts (its public provider, the one launcher badges use). This is how the
-         Keeper notices that a mail was read on another device. Declared below, so it is granted on install. -->
-    <!-- On this device neither Gmail registers this permission with the system (both are installed for a
-         secondary user only), so nobody could ever hold it. Defining it here makes the Keeper its owner
-         and, at normal level, grants it to the Keeper on install. -->
-    <permission android:name="com.google.android.gm.permission.READ_CONTENT_PROVIDER"
-        android:protectionLevel="normal" />
+         Keeper notices that a mail was read on another device. Gmail and Gmail Go declare this permission
+         themselves as a runtime ("dangerous") permission, and it is granted to the Keeper once (adb pm
+         grant, repeated automatically by the Gmail Ghost app whenever it is missing). The Keeper must
+         NEVER declare it itself: from 2026-10-18 to 2026-12-17 it did, and Android then refused every
+         Gmail update (INSTALL_FAILED_DUPLICATE_PERMISSION), because a permission can only belong to apps
+         with one signing key. -->
     <uses-permission android:name="com.google.android.gm.permission.READ_CONTENT_PROVIDER" />
 
     <!-- Package visibility: Gmail (to tell the full app from the web version) and the apps a kept

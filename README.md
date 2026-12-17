@@ -142,7 +142,11 @@ Inside this app, the Gmail features are:
   is learned from how
   long after arrival my mails usually get read. In my tests, reading one of two unread emails on a
   tablet cleared exactly that one copy, between 20 seconds and a few minutes after the read,
-  depending on when Gmail Go synced.
+  depending on when Gmail Go synced. Without the unread counts (Gmail's permission missing, see
+  [step 11](#11-optional-gmail-setup-only-let-the-keeper-read-gmail-gos-unread-counts)), the Keeper
+  runs the same check on a schedule instead: every minute after a new mail and every 5 minutes
+  later, only while a copy is waiting. On my Googlebook that cleared a copy 31 seconds after the
+  email was read, without the permission and right after the Keeper had restarted.
 * **Push renewal** (`PushRenewal.java`). Gmail Go only notifies quickly while Google sends it a
   push for each new email, and every account has to be signed up for those pushes. Gmail Go is meant
   to renew that sign-up each time its window opens, but on GooglebookOS the renewal never runs:
@@ -165,8 +169,8 @@ Inside this app, the Gmail features are:
   even after a renewal. Mail that is late because the laptop slept is not counted, and an email that
   arrives on time clears the alert. "Gmail notifications may stop: the push renewal failed" appears
   when the renewal cannot run or cannot switch the category back on. "Gmail notifications need
-  attention" appears when the companion link is lost, or when the Gmail helper is off and cannot
-  turn itself back on. The checks run when the Keeper starts, every 6 hours, and right after an
+  attention" appears when the companion link is lost, when the Gmail helper is off and cannot
+  turn itself back on, or when the Keeper may not read Gmail Go's unread counts. The checks run when the Keeper starts, every 6 hours, and right after an
   update of GooglebookOS, Google Play services or Gmail Go, and every alert clears itself once the
   problem is gone.
 * **Gmail helper** (`WebGmailHelper.java`). An accessibility service, off by default, that carries
@@ -204,7 +208,9 @@ Inside this app, the Gmail features are:
 * **Test trigger** (`DebugReceiver.java`). A receiver that only adb can call, for testing the Gmail
   helper. Its usage is described at the top of the file. It also has adb-only probes for the read
   detection: logging Gmail Go's unread counts, listing the hidden Gmail Go notifications, and running
-  the one-second probe by hand. It can also run the push renewal on demand (`--ez renewpush true`)
+  the one-second probe by hand. It can also run the health self-check now (`--ez healthcheck true`,
+  which the Gmail Ghost app sends after it granted the unread-count permission again), run the push
+  renewal on demand (`--ez renewpush true`)
   and run the real health checks on made-up input (`--es healthtest late`, `update` or
   `renewalfail`); the test alerts clear themselves after 15 seconds.
 
@@ -332,8 +338,10 @@ feature is ready for the next real order email.
   * Permission to post notifications is required.
   * A companion link is optional and only needed for the Gmail settings guard.
   * Accessibility access for the Gmail helper is optional and only needed for the Gmail setup.
-* **Permissions in the manifest:** `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED` and Gmail's own
-  `com.google.android.gm.permission.READ_CONTENT_PROVIDER` for the unread counts (see
+* **Permissions in the manifest:** `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`,
+  `WRITE_SECURE_SETTINGS` (granted once in step 10) and Gmail's own
+  `com.google.android.gm.permission.READ_CONTENT_PROVIDER` for the unread counts. The Keeper only asks
+  for Gmail's permission and never declares it; you grant it once in step 11 (see
   [Safety and privacy notes](#safety-and-privacy-notes)). There is no `INTERNET` permission.
 * **Tools:** the Linux Terminal with adb connected to the Googlebook over Wireless debugging, and,
   to build the APK, a JDK, Python 3, and the Android SDK build tools 35.0.0 with the android-35
@@ -494,6 +502,22 @@ adb shell pm grant --user <USER_ID> local.notifkeeper android.permission.WRITE_S
 The Keeper only ever adds its own helper to the accessibility list and never touches another app's
 service. The grant survives updates, so this is a one-time step.
 
+### 11. Optional, Gmail setup only: let the Keeper read Gmail Go's unread counts
+
+Skip this step unless you set up the Gmail features. The read detection reads Gmail Go's unread counts,
+and that needs Gmail's own permission. Gmail and Gmail Go declare it as a runtime permission, so you
+grant it to the Keeper once:
+
+```bash
+adb shell pm grant --user <USER_ID> local.notifkeeper com.google.android.gm.permission.READ_CONTENT_PROVIDER
+```
+
+Android keeps the grant when the Keeper, Gmail or GooglebookOS is updated. If it is ever lost, for
+example when Gmail is reinstalled, the Gmail Ghost app from the Gmail project grants it again at its
+next check, within 15 minutes, and opening Notification Keeper shows Android's own "Allow" dialog. In
+the meantime the Keeper still clears notifications of email you read elsewhere, only more slowly (see
+the read detection in [The Gmail features](#the-gmail-features-set-up-separately)).
+
 ## Using it
 
 ### Day to day
@@ -575,8 +599,8 @@ KS_PASS='your-password' ./build.sh
 adb install -r --user <USER_ID> NotificationKeeper.apk
 ```
 
-Notification access, the companion link, the saved Gmail settings and the counters all survive an
-update. Android removes all of an app's notifications when the app is updated, so any kept copies
+Notification access, the companion link, the unread-count permission, the saved Gmail settings and
+the counters all survive an update. Android removes all of an app's notifications when the app is updated, so any kept copies
 in the Notification Center disappear at that moment. After the update, the boot receiver checks
 access again and keeps the guard job scheduled.
 
@@ -667,13 +691,18 @@ clears itself once the problem is gone.
 **A Gmail copy did not clear after I read the email on another device.**
 Gmail Go has to sync the read first, which can take a few minutes. Then look at the log: a line
 "read sense: counts dropped" shows that the Keeper noticed, "probing" shows the check, and "READ:"
-shows the copy being cleared. If the log says the Keeper is "not allowed to read Gmail Go's counts",
-your Gmail app registered the permission with the system itself (mine did not, see
-[Safety and privacy notes](#safety-and-privacy-notes)), so grant it once:
+shows the copy being cleared. If the log says "not allowed to read Gmail Go's unread counts", the
+Keeper is checking on its slower schedule because it lacks Gmail's permission; grant it as in
+[step 11](#11-optional-gmail-setup-only-let-the-keeper-read-gmail-gos-unread-counts).
 
-```bash
-adb shell pm grant --user <USER_ID> local.notifkeeper com.google.android.gm.permission.READ_CONTENT_PROVIDER
-```
+**The Play Store says it can't install a Gmail update.**
+Keeper versions from October 18 to December 16, 2026 declared Gmail's unread-count permission
+themselves, because no Gmail app on my Googlebook had registered it then. When a Gmail update
+declared the same permission, Android refused the update every time with
+`INSTALL_FAILED_DUPLICATE_PERMISSION`, because only apps with the same signing key may declare one
+permission. The current Keeper no longer declares it. Install the current Keeper first, update
+Gmail, and then grant the permission as in
+[step 11](#11-optional-gmail-setup-only-let-the-keeper-read-gmail-gos-unread-counts).
 
 **Tapping a notification, or Reply or Delete, stopped working after an update.**
 Android switches an accessibility service off whenever its app is updated, which turns the Gmail
@@ -727,11 +756,9 @@ colons.
 * **Gmail Go's unread counts.** With the Gmail features, the Keeper reads Gmail Go's public content
   provider, the same one launchers use for badge numbers. It returns one row per label with the
   number of unread conversations, never subjects, senders or message text. Reading it needs Gmail's
-  own permission `com.google.android.gm.permission.READ_CONTENT_PROVIDER`. On my Googlebook neither
-  Gmail app had registered that permission with the system, so no app could have been granted it;
-  the Keeper therefore declares the permission itself at the normal level and receives it on
-  install. On a device where Gmail does register it, Android keeps Gmail's definition, and the
-  permission then needs the one-time adb grant shown in Troubleshooting. I have not tested that case.
+  own permission `com.google.android.gm.permission.READ_CONTENT_PROVIDER`, which Gmail declares as a
+  runtime permission and which you grant once (step 11). The Keeper only asks for it and never
+  declares it itself, so it can never block a Gmail update.
 * **What notification access means.** Like every notification listener, the Keeper is shown every
   notification on the device. It acts only on web notifications that their own site withdraws and,
   with the Gmail features, on notifications from Gmail Go and the Gmail web app, and, with the Home
@@ -805,8 +832,10 @@ colons.
 * **Hidden Gmail Go notifications are snoozed 12 hours at a time.** When a snooze ends, Android
   re-posts the notification and the Keeper hides it again at once. I have not seen it flicker, but
   the re-post does happen. Uninstalling the Keeper lets any hidden ones reappear when their snooze ends.
-* **The unread-count permission** is declared by the Keeper itself, which only works because Gmail
-  had not registered it on my device. See Safety and privacy notes.
+* **Read detection depends on Gmail's unread-count permission for its speed.** If Gmail is
+  reinstalled the grant is lost until the Gmail Ghost app or you grant it again, and if Google ever
+  made the permission unavailable to other apps, the Keeper would keep checking on its slower
+  schedule (every minute after a new mail, every 5 minutes later).
 * **Home Depot order notifications need an email app.** A Home Depot card appears only when an order
   update email from Home Depot arrives in an email app on the Googlebook that posts a notification for
   it. On my Googlebook, Gmail Go covers my Gmail accounts and Outlook covers my other account. There
@@ -825,7 +854,7 @@ for every Chrome web app. The generic keeping already does that for any web app 
 withdrawn by the web app itself. Everything beyond that is written for Gmail, and bringing it to other
 web apps means editing the package names written into the code and writing matching logic for each
 app. This section tells you where that code is and what you would need to write. I last checked
-every line number against the code on December 14, 2026. If the code has moved since, the name of
+every line number against the code on December 17, 2026. If the code has moved since, the name of
 the method or constant beside each number is the reliable guide; search the file for it.
 
 ### What already works for every web app
@@ -845,15 +874,15 @@ The whole keeping path is generic and needs no changes for a new web app:
 | --- | --- |
 | `Keeper.java` | The package names `GMAIL` and `GMAIL_GO` (lines 38 and 39). Two Gmail exclusions in `shouldKeep()` (lines 107 and 109). `gmailState()` (line 235) and the Gmail half of `runGuard()` (line 267). `MAX_KEPT` (line 43) shares the 50-notification budget with the Gmail copies. |
 | `KeeperListener.java` | `onNotificationPosted()` (line 158) sends Gmail Go's notifications to `GmailMirror.onPosted()` and the Gmail web app's to `GmailMirror.onWebGmailPosted()`. The package receiver (line 74) only reacts to Gmail, Gmail Go and Google Play services. `onNotificationChannelModified()` (line 130) passes Gmail Go's category changes to `GhostReceiver`. |
-| `GmailMirror.java` | All of the mirroring. Gmail Go's channel prefix `MAIL_CHANNEL` and account group prefix `ACCOUNT_GROUP` (lines 69 and 70), the Gmail web app's new-mail tag `WEB_MAIL_TAG` (line 73), the engine check `engine()` (line 388), the hiding `hideGo()` (line 107) and the read probe `probe()` (line 201), the copy builder `mirror()` (line 552), the duplicate removal `onWebGmailPosted()` (line 976), `openWebGmail()` (line 1098), `inboxUrl()` (line 1132), `accountOf()` (line 1157) and `MAX_MIRRORED` (line 57). |
+| `GmailMirror.java` | All of the mirroring. Gmail Go's channel prefix `MAIL_CHANNEL` and account group prefix `ACCOUNT_GROUP` (lines 69 and 70), the Gmail web app's new-mail tag `WEB_MAIL_TAG` (line 73), the engine check `engine()` (line 400), the hiding `hideGo()` (line 107) and the read probe `probe()` (line 201), the copy builder `mirror()` (line 564), the duplicate removal `onWebGmailPosted()` (line 988), `openWebGmail()` (line 1110), `inboxUrl()` (line 1144), `accountOf()` (line 1169) and `MAX_MIRRORED` (line 57). |
 | `PushRenewal.java`, `HealthWatch.java` | The push renewal for Gmail Go: the category it switches, `PREFERRED_CHANNEL` (line 43), and `renew()` (line 123). The health watch: `onMailShown()` (line 85), the late-mail check, and `guardPass()` (line 141), the checks after updates. Both are written for Gmail Go only. |
 | `GoCounts.java`, `ReadSense.java` | The read detection: Gmail Go's provider authority and label names, the count snapshots, and the timing of the checks. |
 | `SettingsGuard.java` | The guarded packages `PKGS` (line 43), their file names in `file()` (line 54) and display names in `label()` (line 58), my "pop on screen" rule in `newCategoryRule()` (line 269), the Gmail Go silencing in `silenceOriginals()` (line 209), and `summary()` (line 367), which reads only Gmail's file. |
 | `WebGmailHelper.java` and `res/xml/web_gmail_helper.xml` | The accessibility helper. It reads Gmail's web page structure, and the XML limits it to the packages `com.android.chrome` and `com.google.android.gm`. |
 | `GhostReceiver.java`, `ActionReceiver.java`, `DebugReceiver.java` | Mark as read, Gmail Go's background buttons, and the adb test trigger. |
 | `OpenActivity.java` | `isBrowser()` (line 83) decides whether a source is Chrome. The Gmail branches use the `url` and `kind` extras. |
-| `MainActivity.java` | `refresh()` shows the Gmail line (line 142) and the settings guard line (line 165). |
-| `AndroidManifest.xml` | The `<queries>` block (line 23) names Gmail and Gmail Go, so the app may look them up, and the `<permission>` element (line 17) declares Gmail's unread-count permission. |
+| `MainActivity.java` | `refresh()` shows the Gmail line (line 162) and the settings guard line (line 185). |
+| `AndroidManifest.xml` | The `<queries>` block (line 23) names Gmail and Gmail Go, so the app may look them up, and the `<uses-permission>` element (line 19) asks for Gmail's unread-count permission. The Keeper must never declare that permission itself (see Troubleshooting). |
 | `res/values/strings.xml` | All Gmail texts and alerts. |
 
 ### What you would write to add another web app

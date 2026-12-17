@@ -16,12 +16,18 @@ import android.util.Log;
  *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --ez windows true   (logs the windows it sees)
  *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --ez renewpush true (renews Gmail Go's push
  *       sign-up now, see PushRenewal)
+ *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --ez healthcheck true (runs the self-check now)
  *   adb shell am broadcast -n local.notifkeeper/.DebugReceiver --es healthtest late|update|renewalfail
  *       (runs the real HealthWatch checks on made-up input; each alert clears itself after 15 s)
  */
 public class DebugReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
+        if (i.getBooleanExtra("healthcheck", false)) {
+            // The Gmail Ghost app sends this after it gave a permission back, so a stale alert clears at once.
+            HealthWatch.selfCheck(c.getApplicationContext(), KeeperListener.current);
+            return;
+        }
         if (i.getStringExtra("healthtest") != null) {
             String what = i.getStringExtra("healthtest");
             android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
