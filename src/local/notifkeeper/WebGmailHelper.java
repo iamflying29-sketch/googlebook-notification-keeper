@@ -56,6 +56,11 @@ public class WebGmailHelper extends AccessibilityService {
     /** After clicking Inbox (because the web Gmail was on another view), give it this long to open. */
     private static final long INBOX_SETTLE_MS = 2_500;
     private static final int MAX_PAGES = 5;
+    /** An email that arrived less than this long before the tap may not be in the web Gmail yet. */
+    private static final long FRESH_MS = 60_000;
+    /** For such an email, refresh the Inbox this often, for at most FRESH_WAIT_MS, before older pages. */
+    private static final long FRESH_REFRESH_MS = 2_000;
+    private static final long FRESH_WAIT_MS = 20_000;
     private static final long MENU_WAIT_MS = 2_500;
     private static final long CHECK_WAIT_MS = 3_000;
     private static final long ACCOUNT_WAIT_MS = 3_000;   // for Gmail's account list to open
@@ -82,6 +87,11 @@ public class WebGmailHelper extends AccessibilityService {
         long seenAt, listSeenAt, actedAt, scrolledAt, inboxTapAt;
         int tries, pages;
         boolean touching, refreshed, launched, everSawWindow, raised;
+        /** The email arrived less than FRESH_MS before the tap (Gmail's web Inbox can lag a second or two). */
+        final boolean fresh;
+        boolean wentToInbox;          // clicked Inbox once to show its first page (see notOnThisPage)
+        long freshSince, refreshAt;   // refreshing while waiting for a brand-new email
+        int refreshes;
         long accountMenuAt, accountPickAt; // switching the web Gmail to the job's account
         int accountMenuTries;
 
@@ -94,6 +104,7 @@ public class WebGmailHelper extends AccessibilityService {
             this.when = when;
             this.url = url;
             this.tag = tag;
+            this.fresh = when > 0 && System.currentTimeMillis() - when < FRESH_MS;
         }
     }
 
@@ -398,8 +409,13 @@ public class WebGmailHelper extends AccessibilityService {
     }
 
     /**
-     * The Inbox list shows, without that email: once it has looked the same for a moment, press
-     * Refresh once (the Inbox may not have caught up with a brand-new email), then go to older pages.
+     * The list shows, without that email. Once it has looked the same for a moment:
+     * 1. Click Inbox once. The window may show an older page or another folder (Sent, Starred), and the
+     *    Inbox's first page is where new mail is, newest first. Clicking Inbox always shows exactly that.
+     * 2. An email that arrived less than a minute ago may not be in the web Gmail yet (in my test the web
+     *    Inbox showed an email about 1.3 seconds after its notification), so press Refresh every 2 seconds,
+     *    for at most 20 seconds, until it shows.
+     * 3. Otherwise press Refresh once, then go to older pages, then give up and leave the notification.
      */
     private void notOnThisPage(Job j, Gmail g, long now) {
         Page p = g.page;
@@ -409,6 +425,30 @@ public class WebGmailHelper extends AccessibilityService {
             return;
         }
         if (now - j.listSeenAt < NOT_HERE_MS) return;
+        if (!j.wentToInbox && p.inbox != null) {
+            if (touch(j, g.window, p.inbox.centerX(), p.inbox.centerY(), TAP_MS)) {
+                j.wentToInbox = true;
+                j.inboxTapAt = now;
+                j.listSeen = null;
+                Log.i(Keeper.TAG, "gmail helper: not in view, clicked Inbox to show its first page");
+            }
+            return;
+        }
+        if (now - j.inboxTapAt < INBOX_SETTLE_MS) return; // let the Inbox open
+        if (j.fresh && j.pages == 0 && p.refresh != null) {
+            if (j.freshSince == 0) j.freshSince = now;
+            if (now - j.freshSince < FRESH_WAIT_MS) {
+                if (now - j.refreshAt >= FRESH_REFRESH_MS
+                        && touch(j, g.window, p.refresh.centerX(), p.refresh.centerY(), TAP_MS)) {
+                    j.refreshAt = now;
+                    j.refreshes++;
+                    j.refreshed = true;
+                    j.listSeen = null;
+                    Log.i(Keeper.TAG, "gmail helper: the new email is not in the Inbox yet, refreshed (" + j.refreshes + ")");
+                }
+                return;
+            }
+        }
         Rect button;
         String what;
         if (!j.refreshed && j.pages == 0 && p.refresh != null) {
@@ -429,11 +469,6 @@ public class WebGmailHelper extends AccessibilityService {
         }
     }
 
-    /**
-     * The web Gmail is not showing the Inbox list (an email is open, a search, or another view). Click
-     * the Inbox item in the left menu, exactly as you would by hand, then look for the email again.
-     * Without this, tapping a notification did nothing until you opened the Inbox yourself.
-     */
     private void goToInbox(Job j, Gmail g, long now) {
         Rect inbox = g.page.inbox;
         if (inbox == null) return;                          // the menu is not readable yet; keep waiting
@@ -537,9 +572,11 @@ public class WebGmailHelper extends AccessibilityService {
         } else {
             Log.w(Keeper.TAG, "gmail helper: " + j.kind + ": " + what + " - notification left in place");
         }
-        // Two failures in a row (for example after Google changed the web Gmail's page) raise an alert.
+        // Two failures in a row (for example after Google changed the web Gmail's page) raise an alert. A
+        // brand-new email that never reached the web Inbox is not the helper's failure, so it is not counted.
+        boolean notYetThere = !done && j.fresh && what.startsWith("the email isn't in the Inbox");
         try {
-            HealthWatch.helperResult(this, done, j.kind + ": " + what);
+            if (!notYetThere) HealthWatch.helperResult(this, done, j.kind + ": " + what);
         } catch (RuntimeException e) {
             Log.w(Keeper.TAG, "health: helper result not recorded", e);
         }

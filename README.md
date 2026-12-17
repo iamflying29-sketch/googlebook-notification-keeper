@@ -178,6 +178,12 @@ Inside this app, the Gmail features are:
 * **Gmail helper** (`WebGmailHelper.java`). An accessibility service, off by default, that carries
   out a tap, Reply or Delete in the Gmail web app window. It finds the email by its subject and
   arrival time, and it only touches the Gmail web app at a spot that no other window covers. When
+  the email is not in view, it first clicks Inbox, which shows the first page of the Inbox, newest
+  first, even if the window showed an older page or another folder. For an email that arrived less
+  than a minute ago, which the web Gmail may not show yet, it presses Refresh every 2 seconds, for
+  at most 20 seconds, before it looks at older pages; such an email that never shows up is not
+  counted toward the "Tapping Gmail notifications is failing" alert. In my tests, a tap on a new
+  email with the Gmail window on page 2 opened the email about 5 seconds after the tap. When
   another window covers the spot it needs, it brings Gmail to the front first. When the email
   belongs to another account than the one the Gmail web app shows, it switches the web app to that
   account with Gmail's own account list (your profile picture at the top right), in the same window;
